@@ -8,6 +8,19 @@
    Hooks a page may define (looked up when present): rlCladDims() — the office's picked cladding row · rbFor(fam) — the shop standard
    (leafParts needs it; the website does not build .skp). The page sets ENGINE.theme (office | web).
    Versions are pinned: a page loads tr-door-engine-<n>.js. A change is a new number; the Concept moves first, the website follows. */
+/* 24 Dec 2026 — EVEN BOARDS. Ryan: "we try to mill the lumber so the width is even across all pieces on the door edge to edge" · "based on the door size
+   adjust the width of the boards so they are even width across each door face". evenRun(): how many boards a door face takes and their pitch - never wider than
+   the profile's cover (1/16 of stretch), the same count as the Sign-off's evenB(). Battens: the picked spacing moves to the nearest that lands a batten on both
+   edges, as the 3D already did. Louvre, sheet, stone and the owner's own cladding keep their pitch. Before: the boards ran at the cover and the last one was ripped. */
+function evenRun(type,cover,reveal,run){ if(!(cover>0)||!(run>0)||!/^(tg|ship|flat)$/.test(String(type||""))) return null; const rv=Math.max(0,+reveal||0), n=Math.max(1,Math.ceil((run+rv)/(+cover+0.0625)-1e-6)); return {n,rv}; }
+function evenBat(bw,pitch,run){ const k=Math.max(1,Math.round((run-bw)/pitch)); return {k,sp:(run-bw)/k}; }
+function cladCuts(S,run,CDm,M){ /* the boards of one door face as [start, width], + the gap between them */
+  let pf={}; try{ const p=cladFor(S); pf=(p&&p.profile)||{}; }catch(e){}
+  const type=(CDm&&CDm.type)||pf.type||"", gap=Math.max(0,+M.clad_reveal||0), own=!!(CDm&&CDm.source==="owner");
+  if(type==="bb"&&!own){ const b=battenOf({profile:pf},S)||null; if(b){ const e=evenBat(b.w,b.pitch,run), c=[0]; for(let k=1;k<e.k;k++) c.push(k*e.sp+b.w/2); c.push(run); return {gap:0,cuts:c.slice(1).map((x,i)=>[c[i],x-c[i]])}; } }
+  const cover=(CDm&&CDm.cover>0)?+CDm.cover:M.clad_board+gap, rev=CDm&&CDm.reveal!=null?+CDm.reveal:(+pf.reveal||gap), ev=own?null:evenRun(type||"flat",cover,rev,run);
+  if(ev){ const p=(run+gap)/ev.n; return {gap,cuts:Array.from({length:ev.n},(_,i)=>[i*p,p-gap])}; }
+  const o=[]; for(let a=0;a<run-0.01;a+=M.clad_board+gap) o.push([a,Math.min(M.clad_board,run-a)]); return {gap,cuts:o}; }
 const ENGINE={v:"1.0",themes:{
   office:{wall:"#efece6",floor:"#dcd6cc",shadow:0.32,caption:'font-size="17" fill="#5a5348"'},
   web:{wall:"#262626",floor:"#1c1c1c",shadow:0.6,caption:'font-size="15" fill="#8c8c8c" font-family="JetBrains Mono,Menlo,monospace" letter-spacing="1.5"'}}};
@@ -610,8 +623,8 @@ function leafParts(S,fam,fo,fi){
         P.push(["prismx","Bevel top",x0,door_w,[[0,zTop],[0,zTop-b],[-b,zTop]],"fin_o"],["prismx","Bevel bottom",x0,door_w,[[0,z_door],[0,z_door+b],[-b,z_door]],"fin_o"]);
         P.push(["box","Bevel left",x0,-b,z_door,b,b,door_h,"fin_o"],["box","Bevel right",x1-b,-b,z_door,b,b,door_h,"fin_o"]); }
       if(clad){ const yc=-M.clad_t;
-        if(clad==="horizontal"){ let z=z_door,k=1; while(z<zTop-0.01){ const h=Math.min(M.clad_board,zTop-z); cutBox("Clad board "+k,x0,yc,z,door_w,M.clad_t,h,"cladm"); z+=M.clad_board+M.clad_reveal; k++; } }
-        else if(clad==="vertical"||clad==="windowed"){ let xx=x0,k=1; while(xx<x1-0.01){ const w=Math.min(M.clad_board,x1-xx); cutBox("Clad slat "+k,xx,yc,z_door,w,M.clad_t,door_h,"cladm"); xx+=M.clad_board+M.clad_reveal; k++; } }
+        if(clad==="horizontal"){ const C=cladCuts(S,door_h,CDm,M); C.cuts.forEach(([a,h],k)=>{ cutBox("Clad board "+(k+1),x0,yc,z_door+a,door_w,M.clad_t,h,"cladm"); P[P.length-1].gap=C.gap; }); }
+        else if(clad==="vertical"||clad==="windowed"){ const C=cladCuts(S,door_w,CDm,M); C.cuts.forEach(([a,w],k)=>{ cutBox("Clad slat "+(k+1),x0+a,yc,z_door,w,M.clad_t,door_h,"cladm"); P[P.length-1].gap=C.gap; }); }
         else if(clad==="louvre"){ const a=M.louvre_deg*Math.PI/180, sw=M.louvre_w, sT=0.75, dy=Math.cos(a)*sw, dz=Math.sin(a)*sw; let z=z_door+0.5,k=1;   // each slat: a tilted board section in YZ, run the leaf width
           while(z+dz<zTop){ P.push(["prismx","Louvre slat "+k,x0,door_w,[[-0.25,z],[-0.25-dy,z+dz],[-0.25-dy-sT*Math.sin(a),z+dz-sT*Math.cos(a)],[-0.25-sT*Math.sin(a),z-sT*Math.cos(a)]],"cladm"]); z+=M.louvre_pitch; k++; } }
         else if(clad==="metal"){ cutBox("Clad sheet",x0,-0.06,z_door,door_w,0.06,door_h,"cladm"); }
@@ -712,10 +725,10 @@ const DESIGNS=[   // ONE row per LOOK — never the same glass twice in another 
  {k:"flush_paint",n:"Flush — painted · plain",base:"slab",rep:"white",o:{lite_layout:"none"},c:"paint",web:false},
  {k:"ready_clad",n:"Ready for your cladding",base:"slab",rep:"primed",o:{lite_layout:"none"},c:"paint"},   /* 24 Nov (Ryan): the flush door as we deliver it, primed or painted, for cladding by the customer - the website asks the cladding type, a dimensioned profile and the weight; never drawn clad */
  {k:"flush_paint_squares",n:"Flush — painted · three squares",base:"slab",rep:"tricorn",o:{lite_layout:"squares_side"},c:"paint",web:false},
- {k:"clad_h",n:"Clad — horizontal · plain",base:"slab",rep:"cedar",o:{lite_layout:"none"},c:"h",web:false},
+ {k:"clad_h",n:"Clad — horizontal · plain",base:"slab",rep:"cedar",cp:"ship",co:"H",o:{lite_layout:"none"},c:"h",web:false},
  {k:"clad_h_slim",n:"Clad — horizontal · slim band",base:"slab",rep:"walnut",o:{lite_layout:"slim"},c:"h",web:false},
  {k:"clad_h_squares",n:"Clad — horizontal · three squares",base:"slab",rep:"greywash",o:{lite_layout:"squares_side"},c:"h",web:false},
- {k:"clad_v",n:"Clad — vertical slat · plain",base:"slab",rep:"cedar",o:{lite_layout:"none"},c:"v",web:false},
+ {k:"clad_v",n:"Clad — vertical · plain",base:"slab",rep:"cedar",cp:"ship",co:"V",o:{lite_layout:"none"},c:"v",web:false},
  {k:"clad_tg",n:"Clad — T&G",base:"slab",rep:"walnut",cp:"tg",o:{lite_layout:"none"},c:"v"},   /* 23 Nov Ryan: T&G clad and board and batten shown as their own cards - cp = the cladding profile type the card picks */
  {k:"clad_bb",n:"Clad — board and batten",base:"slab",rep:"cedar",cp:"bb",o:{lite_layout:"none"},c:"v"},
  {k:"clad_v_squares",n:"Clad — vertical slat · three squares",base:"slab",rep:"whitewash",o:{lite_layout:"squares_side"},c:"v",web:false},
@@ -787,8 +800,10 @@ function cladBoards(p,px,y0,pw,uh,sc,hex,orient){
   const g=(p&&p.profile)||{type:"ship",orient:"H",fin_w:5.5,cover:5,fin_t:0.5};
   const horiz=g.type==="louvre"?true:(String(orient||g.orient||"H").toUpperCase()==="H");
   const bb=g.type==="bb"?(battenOf(p)||{w:2.5,t:0.75,pitch:+g.cover||7.25}):null;
-  const cover=bb?bb.pitch:Math.max(0.75,+g.cover||+g.fin_w||5), finw=Math.max(0.5,+g.fin_w||cover), t=Math.max(0.25,+g.fin_t||0.5);
-  const span=horiz?uh:pw, L=horiz?pw:uh, n=Math.ceil(span/(cover*sc)), o=[];
+  const cover0=bb?bb.pitch:Math.max(0.75,+g.cover||+g.fin_w||5), finw0=Math.max(0.5,+g.fin_w||cover0), t=Math.max(0.25,+g.fin_t||0.5);
+  const span=horiz?uh:pw, L=horiz?pw:uh, run=span/sc, o=[];
+  const gp=Math.max(0,cover0-finw0), ev=bb?null:evenRun(g.type,cover0,g.reveal||(g.type==="flat"?gp:0),run), be=bb?evenBat(bb.w,bb.pitch,run):null;   // 24 Dec: even boards / battens across the face
+  const cover=ev?(run+gp)/ev.n:be?be.sp:cover0, finw=ev?cover-gp:finw0, n=ev?ev.n:Math.ceil(run/cover-1e-6);
   const dark=shade(hex,0.38), mid=shade(hex,0.62), lit=shade(hex,1.18), gap=shade(hex,0.22);
   // a band across the leaf at s..s+len (inches along the stacking axis), drawn as a rect in the leaf's frame
   // a joint, a shadow line or an edge is never thinner than MINPX on screen — at elevation scale a 1/8" V would otherwise vanish
@@ -801,11 +816,11 @@ function cladBoards(p,px,y0,pw,uh,sc,hex,orient){
       const c=Math.max(0.6,0.09*sc);
       if(k>0){ o.push(band(y-0.09,0.18,dark,0.85)); o.push(band(y+0.09,0.12,lit,0.35)); }
     } else if(g.type==="ship"){  // the board above stands proud by half its thickness: its shadow lies on this board's top
-      const sh=Math.max(0.35,t*0.9);
+      const sh=Math.max(0.35,t*0.9); if(k===n-1&&ev) continue;                 // nothing laps the last board
       o.push(band(y+cover-sh,sh,dark,0.55)); o.push(band(y+cover-sh*0.35,sh*0.35,dark,0.5));
       o.push(band(y+cover,0.1,lit,0.45));                                      // the lit bottom edge of the board above
     } else if(g.type==="flat"){  // boards finw wide, the reveal between shows the slab in shadow
-      const rv=Math.max(0,cover-finw);
+      const rv=(k===n-1&&ev)?0:Math.max(0,cover-finw);
       if(rv>0){ o.push(band(y+finw,rv,gap,0.92)); o.push(band(y+finw-0.08,0.08,mid,0.6)); o.push(band(y+finw+rv,0.08,lit,0.4)); }
       else if(k>0) o.push(band(y-0.05,0.1,dark,0.7));
     } else if(g.type==="bb"){     // boards butted: a hairline joint; the battens are drawn after the loop
@@ -818,8 +833,7 @@ function cladBoards(p,px,y0,pw,uh,sc,hex,orient){
     }
   }
   if(bb){ const bw=bb.w, sh=Math.max(0.12,bb.t*0.55), spanIn=span/sc;
-    const joints=[0]; for(let k=1;k*cover<spanIn-0.5;k++) joints.push(k*cover); joints.push(spanIn);
-    for(const j of joints){ const a=Math.max(0,Math.min(spanIn-bw,j-bw/2));
+    for(let k=0;k<=be.k;k++){ const a=Math.max(0,Math.min(spanIn-bw,k*be.sp));
       o.push(band(a-sh,sh,gap,0.75));                               // the shadow the batten throws on the board
       o.push(band(a,bw,shade(hex,1.14),0.72));                      // the batten face, proud and square to the light
       o.push(band(a,0.12,lit,0.7)); o.push(band(a+bw-0.12,0.12,dark,0.7)); }  // its two edges
